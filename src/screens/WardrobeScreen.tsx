@@ -93,12 +93,10 @@ export default function WardrobeScreen() {
 
   const countsByType = items.reduce(
     (acc, item) => {
-      if (item.type === "top") acc.tops++;
-      if (item.type === "bottom") acc.bottoms++;
-      if (item.type === "shoes") acc.shoes++;
+      acc[item.type] = (acc[item.type] || 0) + 1;
       return acc;
     },
-    { tops: 0, bottoms: 0, shoes: 0 }
+    { top: 0, bottom: 0, shoes: 0, outerwear: 0, accessory: 0, hats: 0 } as Record<string, number>
   );
 
   const renderItem = ({ item }: { item: WardrobeItem }) => (
@@ -130,11 +128,14 @@ export default function WardrobeScreen() {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>Wardrobe</Text>
       <View style={styles.countsContainer}>
-        <Text style={styles.countText}>Tops: {countsByType.tops}</Text>
-        <Text style={styles.countText}>Bottoms: {countsByType.bottoms}</Text>
+        <Text style={styles.countText}>Total: {items.length}</Text>
+        <Text style={styles.countText}>Tops: {countsByType.top}</Text>
+        <Text style={styles.countText}>Bottoms: {countsByType.bottom}</Text>
         <Text style={styles.countText}>Shoes: {countsByType.shoes}</Text>
+        <Text style={styles.countText}>Outerwear: {countsByType.outerwear}</Text>
+        <Text style={styles.countText}>Accessories: {countsByType.accessory}</Text>
+        <Text style={styles.countText}>Hats: {countsByType.hats}</Text>
       </View>
 
       <FlatList
@@ -314,7 +315,8 @@ const styles = StyleSheet.create({
   },
   countsContainer: {
     flexDirection: "row",
-    gap: 16,
+    flexWrap: "wrap",
+    gap: 12,
     marginBottom: 16,
   },
   countText: {

@@ -53,13 +53,24 @@ function needsOuterwear(weather: Weather): boolean {
   return weather.tempC < 15 || ["rain", "wind", "snow"].includes(weather.condition);
 }
 
-function getWarmthPreference(tempC: number): { min: number; max: number } {
-  if (tempC < 10) {
-    return { min: 4, max: 5 }; // Prefer high warmth
-  } else if (tempC <= 20) {
-    return { min: 2, max: 4 }; // Prefer medium warmth
-  } else {
-    return { min: 1, max: 3 }; // Prefer low warmth
+function getWarmthPreference(weather: Weather): { min: number; max: number } {
+  // Warmth preference based on weather condition:
+  // Clear (sunny): 1-2
+  // Cloudy: 2-3
+  // Rain/Wind: 3-4
+  // Snow: 4-5
+  switch (weather.condition) {
+    case "clear":
+      return { min: 1, max: 2 };
+    case "cloudy":
+      return { min: 2, max: 3 };
+    case "rain":
+    case "wind":
+      return { min: 3, max: 4 };
+    case "snow":
+      return { min: 4, max: 5 };
+    default:
+      return { min: 2, max: 3 }; // Default fallback
   }
 }
 
@@ -77,7 +88,7 @@ function scoreOutfit(
   const reasons: string[] = [];
 
   const formalityRange = getFormalityRange(occasion);
-  const warmthPref = getWarmthPreference(weather.tempC);
+  const warmthPref = getWarmthPreference(weather);
 
   // Formality fit
   const avgFormality = (outfit.top.formality + outfit.bottom.formality + outfit.shoes.formality) / 3;

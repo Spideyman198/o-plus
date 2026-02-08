@@ -10,8 +10,9 @@ import {
   Text,
   View,
 } from "react-native";
+import { Alert } from "react-native";
 import { getUid } from "../services/authService";
-import { listRecentOutfits, SavedOutfit } from "../services/outfitService";
+import { deleteOutfit, listRecentOutfits, SavedOutfit } from "../services/outfitService";
 import { useWardrobeItems } from "../hooks/useWardrobeItems";
 import { WardrobeItem } from "../models/wardrobe";
 
@@ -66,6 +67,34 @@ export default function SavedOutfitsScreen() {
     return wardrobeItems.find((item) => item.id === id);
   };
 
+  // Handle delete outfit
+  const handleDelete = async (outfitId: string) => {
+    if (!uid) return;
+
+    Alert.alert(
+      "Delete Outfit",
+      "Are you sure you want to delete this outfit?",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await deleteOutfit(uid, outfitId);
+              // Reload outfits
+              const outfits = await listRecentOutfits(uid, 100);
+              setSavedOutfits(outfits);
+            } catch (error) {
+              console.error("❌ Error deleting outfit:", error);
+              Alert.alert("Error", "Failed to delete outfit. Please try again.");
+            }
+          },
+        },
+      ]
+    );
+  };
+
   // Render a saved outfit
   const renderOutfit = (outfit: SavedOutfit) => {
     const top = findItem(outfit.topId);
@@ -86,7 +115,15 @@ export default function SavedOutfitsScreen() {
 
     return (
       <View key={outfit.id} style={styles.outfitCard}>
-        <Text style={styles.outfitDate}>{dateStr}</Text>
+        <View style={styles.outfitCardHeader}>
+          <Text style={styles.outfitDate}>{dateStr}</Text>
+          <Pressable
+            style={styles.deleteButton}
+            onPress={() => handleDelete(outfit.id)}
+          >
+            <Text style={styles.deleteButtonText}>🗑️ Delete</Text>
+          </Pressable>
+        </View>
         <View style={styles.outfitGrid}>
           <OutfitItemCard item={top} label="Top" />
           <OutfitItemCard item={bottom} label="Bottom" />
@@ -117,16 +154,6 @@ export default function SavedOutfitsScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <Pressable
-          style={styles.backButton}
-          onPress={() => navigation.goBack()}
-        >
-          <Text style={styles.backButtonText}>← Back</Text>
-        </Pressable>
-        <Text style={styles.title}>Saved Outfits</Text>
-        <View style={styles.backButton} />
-      </View>
 
       {savedOutfits.length === 0 ? (
         <View style={styles.emptyContainer}>
@@ -171,24 +198,13 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
   },
   header: {
-    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    justifyContent: "center",
     paddingHorizontal: 20,
     paddingTop: 60,
     paddingBottom: 16,
     borderBottomWidth: 1,
     borderBottomColor: "#E5E5E5",
-  },
-  backButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    minWidth: 60,
-  },
-  backButtonText: {
-    fontSize: 16,
-    color: "#007AFF",
-    fontWeight: "600",
   },
   title: {
     fontSize: 24,
@@ -206,11 +222,27 @@ const styles = StyleSheet.create({
     padding: 16,
     marginBottom: 16,
   },
+  outfitCardHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 12,
+  },
   outfitDate: {
     fontSize: 14,
     fontWeight: "600",
     color: "#666",
-    marginBottom: 12,
+  },
+  deleteButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+    backgroundColor: "#FF3B30",
+  },
+  deleteButtonText: {
+    fontSize: 12,
+    color: "#FFFFFF",
+    fontWeight: "600",
   },
   outfitGrid: {
     flexDirection: "row",

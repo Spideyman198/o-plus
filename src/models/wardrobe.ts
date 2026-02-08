@@ -1,4 +1,4 @@
-export type WardrobeItemType = "top" | "bottom" | "shoes" | "outerwear" | "accessory";
+export type WardrobeItemType = "top" | "bottom" | "shoes" | "outerwear" | "accessory" | "hats";
 
 export type Pattern = "solid" | "graphic" | "striped" | "plaid" | "other";
 
@@ -14,7 +14,8 @@ export type ColorPrimary =
   | "red"
   | "yellow"
   | "purple"
-  | "pink";
+  | "pink"
+  | "orange";
 
 export interface WardrobeItem {
   id: string;

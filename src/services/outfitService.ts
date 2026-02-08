@@ -1,6 +1,8 @@
 import {
     addDoc,
     collection,
+    deleteDoc,
+    doc,
     getDocs,
     orderBy,
     query,
@@ -93,6 +95,21 @@ export async function listRecentOutfits(uid: string, limit: number = 3): Promise
     return recent;
   } catch (error) {
     console.error("❌ Error fetching recent outfits:", error);
+    throw error;
+  }
+}
+
+/**
+ * Delete an outfit from Firestore
+ */
+export async function deleteOutfit(uid: string, outfitId: string): Promise<void> {
+  try {
+    console.log("🔄 Deleting outfit:", outfitId, "for user:", uid);
+    const outfitRef = doc(db, "users", uid, "outfits", outfitId);
+    await deleteDoc(outfitRef);
+    console.log("✅ Outfit deleted:", outfitId);
+  } catch (error) {
+    console.error("❌ Error deleting outfit:", error);
     throw error;
   }
 }

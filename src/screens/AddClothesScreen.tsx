@@ -38,7 +38,7 @@ export default function AddClothesScreen() {
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
-  const types: WardrobeItemType[] = ["top", "bottom", "shoes", "outerwear", "accessory"];
+  const types: WardrobeItemType[] = ["top", "bottom", "shoes", "outerwear", "accessory", "hats"];
   const colors: ColorPrimary[] = [
     "black",
     "white",
@@ -52,7 +52,28 @@ export default function AddClothesScreen() {
     "yellow",
     "purple",
     "pink",
+    "orange",
   ];
+
+  // Color mapping to hex values
+  const getColorHex = (color: ColorPrimary): string => {
+    const colorMap: Record<ColorPrimary, string> = {
+      black: "#000000",
+      white: "#FFFFFF",
+      grey: "#808080",
+      navy: "#000080",
+      beige: "#F5F5DC",
+      brown: "#8B4513",
+      blue: "#0000FF",
+      green: "#008000",
+      red: "#FF0000",
+      yellow: "#FFFF00",
+      purple: "#800080",
+      pink: "#FFC0CB",
+      orange: "#FFA500",
+    };
+    return colorMap[color];
+  };
   const patterns: Pattern[] = ["solid", "graphic", "striped", "plaid", "other"];
 
   const requestPermissions = async (): Promise<boolean> => {
@@ -199,7 +220,6 @@ export default function AddClothesScreen() {
 
   return (
     <ScrollView style={styles.container}>
-      <Text style={styles.title}>Add Clothes</Text>
 
       <View style={styles.section}>
         <Text style={styles.label}>Type</Text>
@@ -228,24 +248,28 @@ export default function AddClothesScreen() {
 
       <View style={styles.section}>
         <Text style={styles.label}>Color</Text>
-        <View style={styles.chipContainer}>
+        <View style={styles.colorContainer}>
           {colors.map((c) => (
             <Pressable
               key={c}
               style={[
-                styles.chip,
-                colorPrimary === c && styles.chipSelected,
+                styles.colorSwatch,
+                colorPrimary === c && styles.colorSwatchSelected,
               ]}
               onPress={() => setColorPrimary(c)}
             >
-              <Text
+              <View
                 style={[
-                  styles.chipText,
-                  colorPrimary === c && styles.chipTextSelected,
+                  styles.colorCircle,
+                  { backgroundColor: getColorHex(c) },
+                  (c === "white" || c === "beige") && styles.colorCircleBorder,
                 ]}
-              >
-                {c}
-              </Text>
+              />
+              {colorPrimary === c && (
+                <View style={styles.colorCheckmark}>
+                  <Text style={styles.colorCheckmarkText}>✓</Text>
+                </View>
+              )}
             </Pressable>
           ))}
         </View>
@@ -405,6 +429,49 @@ const styles = StyleSheet.create({
   },
   chipTextSelected: {
     color: "#FFFFFF",
+  },
+  colorContainer: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+  },
+  colorSwatch: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    justifyContent: "center",
+    alignItems: "center",
+    position: "relative",
+  },
+  colorSwatchSelected: {
+    borderWidth: 3,
+    borderColor: "#007AFF",
+    borderRadius: 28,
+  },
+  colorCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+  },
+  colorCircleBorder: {
+    borderWidth: 1,
+    borderColor: "#CCCCCC",
+  },
+  colorCheckmark: {
+    position: "absolute",
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: "#007AFF",
+    justifyContent: "center",
+    alignItems: "center",
+    top: -2,
+    right: -2,
+  },
+  colorCheckmarkText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "bold",
   },
   sliderContainer: {
     flexDirection: "row",

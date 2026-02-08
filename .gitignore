@@ -72,3 +72,9 @@ app-example
 # generated native folders
 /ios
 /android
+
+# Firebase Functions
+functions/lib/
+firebase-debug.log
+firebase-debug.*.log
+.runtimeconfig.json

@@ -1,6 +1,6 @@
 import { useNavigation } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
   Image,
@@ -8,8 +8,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
+import { useWeatherContext } from "../contexts/WeatherContext";
 import { useWardrobeItems } from "../hooks/useWardrobeItems";
 import {
   GeneratedOutfit,
@@ -21,6 +23,8 @@ import {
 import { WardrobeItem } from "../models/wardrobe";
 import { getUid } from "../services/authService";
 import { listRecentOutfits, SavedOutfit, saveOutfit } from "../services/outfitService";
+import { getLiveWeather } from "../services/weatherService";
+import ExtrasScreen from "./ExtrasScreen";
 
 type RootStackParamList = {
   Home: undefined;
@@ -33,15 +37,18 @@ type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
 export default function HomeScreen() {
   const navigation = useNavigation<NavigationProp>();
+  const { width } = useWindowDimensions();
   const [uid, setUid] = useState<string | null>(null);
   const items = useWardrobeItems();
+  const { occasion, setOccasion } = useWeatherContext();
+  const [currentPage, setCurrentPage] = useState(0);
   
   // Weather state
   const [tempC, setTempC] = useState(20);
   const [condition, setCondition] = useState<WeatherCondition>("clear");
-  
-  // Occasion state
-  const [occasion, setOccasion] = useState<Occasion>("casual");
+  const [liveWeatherEnabled, setLiveWeatherEnabled] = useState(true);
+  const [weatherCity, setWeatherCity] = useState<string | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
   
   // Outfit state
   const [currentOutfit, setCurrentOutfit] = useState<GeneratedOutfit | null>(null);
@@ -63,6 +70,37 @@ export default function HomeScreen() {
     const interval = setInterval(updateUid, 500);
     return () => clearInterval(interval);
   }, []);
+
+  // Fetch live weather when enabled
+  const fetchLiveWeather = useCallback(async () => {
+    if (!liveWeatherEnabled) return;
+
+    setWeatherLoading(true);
+    const weatherData = await getLiveWeather();
+    if (weatherData) {
+      setTempC(weatherData.tempC);
+      setCondition(weatherData.condition);
+      if (weatherData.city) {
+        setWeatherCity(weatherData.city);
+      }
+    } else {
+      // Permission denied or error - switch to manual mode
+      setLiveWeatherEnabled(false);
+      Alert.alert(
+        "Location Permission",
+        "Location permission is required for live weather. Switching to manual mode.",
+        [{ text: "OK" }]
+      );
+    }
+    setWeatherLoading(false);
+  }, [liveWeatherEnabled]);
+
+  // Fetch weather on mount if live weather is enabled
+  useEffect(() => {
+    if (liveWeatherEnabled) {
+      fetchLiveWeather();
+    }
+  }, [liveWeatherEnabled, fetchLiveWeather]);
 
   // Load recent outfits when UID is available
   useEffect(() => {
@@ -125,6 +163,35 @@ export default function HomeScreen() {
   }, [items, tempC, condition, occasion, recentOutfits, uid]);
 
   const handleRegenerate = () => {
+    if (!uid || items.length === 0) {
+      Alert.alert(
+        "Cannot Regenerate",
+        "You need to add clothes to your wardrobe first."
+      );
+      return;
+    }
+
+    // Check if there are enough items
+    const countsByType = items.reduce(
+      (acc, item) => {
+        if (item.type === "top") acc.tops++;
+        if (item.type === "bottom") acc.bottoms++;
+        if (item.type === "shoes") acc.shoes++;
+        return acc;
+      },
+      { tops: 0, bottoms: 0, shoes: 0 }
+    );
+
+    const hasEnoughItems = countsByType.tops >= 2 && countsByType.bottoms >= 1 && countsByType.shoes >= 1;
+    
+    if (!hasEnoughItems) {
+      Alert.alert(
+        "Not Enough Items",
+        `You need at least 2 tops, 1 bottom, and 1 pair of shoes to generate outfits.\n\nCurrent: ${countsByType.tops} tops, ${countsByType.bottoms} bottoms, ${countsByType.shoes} shoes`
+      );
+      return;
+    }
+
     const weather: Weather = { tempC, condition };
     const recentForGenerator = recentOutfits.map((o) => ({
       topId: o.topId,
@@ -149,14 +216,27 @@ export default function HomeScreen() {
 
     const result = generateOutfit(items, weather, occasion, allRecent);
     if (result.outfit) {
+      // Check if this is the same outfit as the current one
+      const newComboKey = `${result.outfit.top.id}-${result.outfit.bottom.id}-${result.outfit.shoes.id}-${result.outfit.outerwear?.id || "none"}`;
+      const currentComboKey = currentOutfit 
+        ? `${currentOutfit.top.id}-${currentOutfit.bottom.id}-${currentOutfit.shoes.id}-${currentOutfit.outerwear?.id || "none"}`
+        : null;
+      
+      if (currentComboKey === newComboKey) {
+        Alert.alert(
+          "Same Outfit Generated",
+          "The same outfit was generated because there aren't enough items in your wardrobe. Please add more clothes to get different outfit suggestions."
+        );
+        return;
+      }
+      
       setCurrentOutfit(result.outfit);
       setOutfitReason(result.reason);
       
       // Track this combo
-      const comboKey = `${result.outfit.top.id}-${result.outfit.bottom.id}-${result.outfit.shoes.id}-${result.outfit.outerwear?.id || "none"}`;
-      setGeneratedCombos((prev) => new Set([...prev, comboKey]));
+      setGeneratedCombos((prev) => new Set([...prev, newComboKey]));
     } else {
-      Alert.alert("Cannot Generate", result.reason);
+      Alert.alert("Cannot Generate", result.reason || "Unable to generate a new outfit. Try adjusting your preferences or add more clothes.");
     }
   };
 
@@ -230,77 +310,135 @@ export default function HomeScreen() {
     );
   }
 
-  return (
-    <View style={styles.container}>
-      <ScrollView 
-        style={styles.scrollView} 
-        contentContainerStyle={styles.contentContainer}
-        showsVerticalScrollIndicator={false}
-      >
-        <Text style={styles.title}>Today's Outfit</Text>
+  // Render Home content (Page 1)
+  const renderHomeContent = () => (
+    <ScrollView 
+      style={styles.pageScrollView} 
+      contentContainerStyle={styles.contentContainer}
+      showsVerticalScrollIndicator={false}
+    >
+      <Text style={styles.title}>Today's Outfit</Text>
 
         {/* Compact Controls Section */}
         <View style={styles.controlsSection}>
           {/* Weather Row */}
           <View style={styles.controlRow}>
-            <Text style={styles.controlLabel}>Weather</Text>
-            <View style={styles.tempRow}>
-              <Text style={styles.tempDisplay}>{tempC}°C</Text>
-              <View style={styles.tempButtonsRow}>
-                {[-5, 0, 5, 10, 15, 20, 25, 30, 35, 40].map((temp) => (
-                  <Pressable
-                    key={temp}
-                    style={[
-                      styles.tempButtonCompact,
-                      tempC === temp && styles.tempButtonSelected,
-                    ]}
-                    onPress={() => setTempC(temp)}
-                  >
-                    <Text
-                      style={[
-                        styles.tempButtonTextCompact,
-                        tempC === temp && styles.tempButtonTextSelected,
-                      ]}
-                    >
-                      {temp}
-                    </Text>
-                  </Pressable>
-                ))}
+            <View style={styles.weatherHeader}>
+              <Text style={styles.controlLabel}>Weather</Text>
+              <Pressable
+                style={[styles.toggleButton, liveWeatherEnabled && styles.toggleButtonActive]}
+                onPress={() => {
+                  const newValue = !liveWeatherEnabled;
+                  setLiveWeatherEnabled(newValue);
+                  if (newValue) {
+                    fetchLiveWeather();
+                  }
+                }}
+              >
+                <Text style={[styles.toggleButtonText, liveWeatherEnabled && styles.toggleButtonTextActive]}>
+                  {liveWeatherEnabled ? "🌐 Live ON" : "✋ Manual"}
+                </Text>
+              </Pressable>
+            </View>
+
+            {liveWeatherEnabled ? (
+              // Live Weather Mode
+              <View>
+                <View style={styles.liveWeatherInfo}>
+                  <Text style={styles.tempDisplay}>{tempC}°C</Text>
+                  {(() => {
+                    const icons: Record<WeatherCondition, string> = {
+                      clear: "☀️",
+                      cloudy: "☁️",
+                      rain: "🌧️",
+                      wind: "💨",
+                      snow: "❄️",
+                    };
+                    return (
+                      <Text style={styles.currentConditionText}>
+                        {icons[condition]} {condition.charAt(0).toUpperCase() + condition.slice(1)}
+                      </Text>
+                    );
+                  })()}
+                  {weatherCity && (
+                    <Text style={styles.locationText}>📍 {weatherCity}</Text>
+                  )}
+                  {weatherLoading && (
+                    <Text style={styles.loadingText}>Loading...</Text>
+                  )}
+                </View>
+                <Pressable
+                  style={styles.refreshButton}
+                  onPress={fetchLiveWeather}
+                  disabled={weatherLoading}
+                >
+                  <Text style={styles.refreshButtonText}>
+                    {weatherLoading ? "⏳" : "🔄"}
+                  </Text>
+                </Pressable>
               </View>
-            </View>
-            <View style={styles.weatherConditionsRow}>
-              {(["clear", "cloudy", "rain", "wind", "snow"] as WeatherCondition[]).map((cond) => {
-                const icons: Record<WeatherCondition, string> = {
-                  clear: "☀️",
-                  cloudy: "☁️",
-                  rain: "🌧️",
-                  wind: "💨",
-                  snow: "❄️",
-                };
-                return (
-                  <Pressable
-                    key={cond}
-                    style={[styles.weatherChip, condition === cond && styles.chipSelected]}
-                    onPress={() => setCondition(cond)}
-                  >
-                    <Text
-                      style={[
-                        styles.weatherChipText,
-                        condition === cond && styles.chipTextSelected,
-                      ]}
-                    >
-                      {icons[cond]} {cond.charAt(0).toUpperCase() + cond.slice(1)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            ) : (
+              // Manual Weather Mode
+              <View>
+                <View style={styles.tempRow}>
+                  <Text style={styles.tempDisplay}>{tempC}°C</Text>
+                  <View style={styles.tempButtonsRow}>
+                    {[-5, 0, 5, 10, 15, 20, 25, 30, 35, 40].map((temp) => (
+                      <Pressable
+                        key={temp}
+                        style={[
+                          styles.tempButtonCompact,
+                          tempC === temp && styles.tempButtonSelected,
+                        ]}
+                        onPress={() => setTempC(temp)}
+                      >
+                        <Text
+                          style={[
+                            styles.tempButtonTextCompact,
+                            tempC === temp && styles.tempButtonTextSelected,
+                          ]}
+                        >
+                          {temp}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+                <View style={styles.weatherConditionsRow}>
+                  {(["clear", "cloudy", "rain", "wind", "snow"] as WeatherCondition[]).map((cond) => {
+                    const icons: Record<WeatherCondition, string> = {
+                      clear: "☀️",
+                      cloudy: "☁️",
+                      rain: "🌧️",
+                      wind: "💨",
+                      snow: "❄️",
+                    };
+                    return (
+                      <Pressable
+                        key={cond}
+                        style={[styles.weatherChip, condition === cond && styles.chipSelected]}
+                        onPress={() => setCondition(cond)}
+                      >
+                        <Text
+                          style={[
+                            styles.weatherChipText,
+                            condition === cond && styles.chipTextSelected,
+                          ]}
+                        >
+                          {icons[cond]} {cond.charAt(0).toUpperCase() + cond.slice(1)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
           </View>
 
           {/* Occasion Row */}
           <View style={styles.controlRow}>
             <Text style={styles.controlLabel}>Occasion</Text>
-            <View style={styles.chipContainerCompact}>
+            <View style={styles.chipContainerCompactCentered}>
               {(["casual", "uni", "smart"] as Occasion[]).map((occ) => (
                 <Pressable
                   key={occ}
@@ -359,7 +497,38 @@ export default function HomeScreen() {
             <Text style={styles.errorText}>{outfitReason || "Cannot generate outfit"}</Text>
           </View>
         )}
+    </ScrollView>
+  );
+
+  return (
+    <View style={styles.container}>
+      {/* Horizontal Pager */}
+      <ScrollView
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        onMomentumScrollEnd={(event) => {
+          const page = Math.round(event.nativeEvent.contentOffset.x / width);
+          setCurrentPage(page);
+        }}
+        style={styles.pager}
+      >
+        {/* Page 1: Home Content */}
+        <View style={[styles.page, { width }]}>
+          {renderHomeContent()}
+        </View>
+
+        {/* Page 2: Extras */}
+        <View style={[styles.page, { width }]}>
+          <ExtrasScreen />
+        </View>
       </ScrollView>
+
+      {/* Page Indicator */}
+      <View style={styles.pageIndicator}>
+        <View style={[styles.dot, currentPage === 0 && styles.dotActive]} />
+        <View style={[styles.dot, currentPage === 1 && styles.dotActive]} />
+      </View>
 
       {/* Fixed Bottom Navigation */}
       <View style={styles.bottomNav}>
@@ -409,8 +578,31 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "#FFFFFF",
   },
-  scrollView: {
+  pager: {
     flex: 1,
+  },
+  page: {
+    flex: 1,
+  },
+  pageScrollView: {
+    flex: 1,
+  },
+  pageIndicator: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    paddingVertical: 12,
+    gap: 8,
+  },
+  dot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: "#CCCCCC",
+  },
+  dotActive: {
+    backgroundColor: "#007AFF",
+    width: 24,
   },
   contentContainer: {
     padding: 20,
@@ -441,6 +633,64 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#333",
     marginBottom: 8,
+  },
+  weatherHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+    flexWrap: "wrap",
+  },
+  toggleButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: "#E5E5E5",
+  },
+  toggleButtonActive: {
+    backgroundColor: "#007AFF",
+  },
+  toggleButtonText: {
+    fontSize: 12,
+    color: "#333",
+    fontWeight: "600",
+  },
+  toggleButtonTextActive: {
+    color: "#FFFFFF",
+  },
+  liveWeatherInfo: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginBottom: 12,
+    flexWrap: "wrap",
+  },
+  currentConditionText: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: "#333",
+  },
+  locationText: {
+    fontSize: 12,
+    color: "#666",
+  },
+  loadingText: {
+    fontSize: 12,
+    color: "#007AFF",
+    fontStyle: "italic",
+  },
+  refreshButton: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 8,
+    backgroundColor: "#007AFF",
+    alignItems: "center",
+    marginTop: 8,
+  },
+  refreshButtonText: {
+    fontSize: 13,
+    color: "#FFFFFF",
+    fontWeight: "600",
   },
   tempRow: {
     marginBottom: 12,
@@ -483,6 +733,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 8,
     marginLeft: "auto",
+  },
+  chipContainerCompactCentered: {
+    flexDirection: "row",
+    gap: 8,
+    justifyContent: "center",
+    alignItems: "center",
+    width: "100%",
   },
   chipCompact: {
     paddingHorizontal: 12,

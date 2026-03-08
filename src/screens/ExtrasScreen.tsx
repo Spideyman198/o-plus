@@ -16,7 +16,7 @@ type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
 export default function ExtrasScreen() {
   const navigation = useNavigation<NavigationProp>();
-  const items = useWardrobeItems();
+  const { items } = useWardrobeItems();
   const { occasion, setOccasion } = useWeatherContext();
 
   // Calculate wardrobe stats for all types

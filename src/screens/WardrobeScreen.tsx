@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  ActivityIndicator,
   FlatList,
   Image,
   Modal,
@@ -18,8 +19,10 @@ import {
 } from "../services/wardrobeService";
 
 export default function WardrobeScreen() {
-  const items = useWardrobeItems();
+  const { items, loading: wardrobeLoading } = useWardrobeItems();
   const [editingItem, setEditingItem] = useState<WardrobeItem | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [editType, setEditType] = useState<WardrobeItemType | null>(null);
   const [editColor, setEditColor] = useState<ColorPrimary | null>(null);
   const [editPattern, setEditPattern] = useState<Pattern | null>(null);
@@ -45,6 +48,7 @@ export default function WardrobeScreen() {
 
   const handleEdit = (item: WardrobeItem) => {
     setEditingItem(item);
+    setSaveError(null);
     setEditType(item.type);
     setEditColor(item.colorPrimary);
     setEditPattern(item.pattern);
@@ -62,6 +66,8 @@ export default function WardrobeScreen() {
       return;
     }
 
+    setSaving(true);
+    setSaveError(null);
     try {
       await updateWardrobeItem(uid, editingItem.id, {
         type: editType,
@@ -74,6 +80,13 @@ export default function WardrobeScreen() {
       // Items will update automatically via subscription
     } catch (error) {
       console.error("❌ Error updating item:", error);
+      const msg =
+        error && typeof error === "object" && "message" in error
+          ? String((error as { message: unknown }).message)
+          : "Failed to save. Please try again.";
+      setSaveError(msg);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -126,6 +139,15 @@ export default function WardrobeScreen() {
     </View>
   );
 
+  if (wardrobeLoading) {
+    return (
+      <View style={[styles.container, styles.loadingCenter]}>
+        <ActivityIndicator size="large" color="#007AFF" />
+        <Text style={styles.loadingText}>Loading wardrobe...</Text>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
       <View style={styles.countsContainer}>
@@ -149,7 +171,10 @@ export default function WardrobeScreen() {
         visible={editingItem !== null}
         animationType="slide"
         transparent={true}
-        onRequestClose={() => setEditingItem(null)}
+        onRequestClose={() => {
+                setEditingItem(null);
+                setSaveError(null);
+              }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
@@ -282,18 +307,28 @@ export default function WardrobeScreen() {
             </View>
             </ScrollView>
 
+            {saveError && (
+              <Text style={styles.saveErrorText}>{saveError}</Text>
+            )}
+
             <View style={styles.modalButtons}>
               <Pressable
                 style={[styles.modalButton, styles.cancelButton]}
-                onPress={() => setEditingItem(null)}
+                onPress={() => {
+                  setEditingItem(null);
+                  setSaveError(null);
+                }}
               >
                 <Text style={[styles.modalButtonText, styles.cancelButtonText]}>Cancel</Text>
               </Pressable>
               <Pressable
-                style={[styles.modalButton, styles.saveButton]}
+                style={[styles.modalButton, styles.saveButton, saving && styles.buttonDisabled]}
                 onPress={handleSaveEdit}
+                disabled={saving}
               >
-                <Text style={[styles.modalButtonText, styles.saveButtonText]}>Save</Text>
+                <Text style={[styles.modalButtonText, styles.saveButtonText]}>
+                  {saving ? "Saving..." : "Save"}
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -307,6 +342,23 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     padding: 20,
+  },
+  loadingCenter: {
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 12,
+  },
+  loadingText: {
+    fontSize: 16,
+    color: "#666",
+  },
+  buttonDisabled: {
+    opacity: 0.5,
+  },
+  saveErrorText: {
+    fontSize: 14,
+    color: "#FF3B30",
+    marginTop: 12,
   },
   title: {
     fontSize: 24,

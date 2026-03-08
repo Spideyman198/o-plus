@@ -1,16 +1,25 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { WardrobeItem } from "../models/wardrobe";
 import { getUid } from "../services/authService";
+import { getWardrobeCache, setWardrobeCache } from "../services/wardrobeCache";
 import { subscribeWardrobeItems } from "../services/wardrobeService";
 
+export interface UseWardrobeItemsResult {
+  items: WardrobeItem[];
+  loading: boolean;
+}
+
 /**
- * Hook to subscribe to real-time wardrobe items updates
- * Automatically unsubscribes on unmount
- * Waits for UID to be available before subscribing
+ * Hook to subscribe to real-time wardrobe items updates.
+ * Uses AsyncStorage cache for instant load: shows cached data immediately,
+ * then replaces with fresh Firestore data when it arrives.
+ * `loading` is true only when there is no cache and no live data yet.
  */
-export function useWardrobeItems(): WardrobeItem[] {
+export function useWardrobeItems(): UseWardrobeItemsResult {
   const [items, setItems] = useState<WardrobeItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [uid, setUid] = useState<string | null>(null);
+  const hasReceivedFromFirestoreRef = useRef(false);
 
   // Check for UID periodically until it's available
   useEffect(() => {
@@ -21,10 +30,8 @@ export function useWardrobeItems(): WardrobeItem[] {
       }
     };
 
-    // Check immediately
     checkUid();
 
-    // Check periodically until UID is available
     const interval = setInterval(() => {
       const currentUid = getUid();
       if (currentUid) {
@@ -36,24 +43,43 @@ export function useWardrobeItems(): WardrobeItem[] {
     return () => clearInterval(interval);
   }, []);
 
-  // Subscribe when UID is available
+  // Load cache + subscribe when UID is available
   useEffect(() => {
     if (!uid) {
       return;
     }
 
-    console.log("🔄 Subscribing to wardrobe items for UID:", uid);
-    const unsubscribe = subscribeWardrobeItems(uid, (updatedItems) => {
-      console.log(`📦 Received ${updatedItems.length} items in hook`);
-      setItems(updatedItems);
+    hasReceivedFromFirestoreRef.current = false;
+    setLoading(true);
+
+    // Load cache immediately — show cached data if available (null = no cache, [] = empty wardrobe)
+    getWardrobeCache(uid).then((cached) => {
+      if (cached !== null && !hasReceivedFromFirestoreRef.current) {
+        setItems(cached);
+        setLoading(false);
+      }
     });
 
-    // Cleanup: unsubscribe on unmount or when UID changes
+    // Subscribe to Firestore — replace with fresh data when it arrives
+    console.log("🔄 Subscribing to wardrobe items for UID:", uid);
+    const unsubscribe = subscribeWardrobeItems(uid, (updatedItems) => {
+      hasReceivedFromFirestoreRef.current = true;
+      console.log(`📦 Received ${updatedItems.length} items in hook`);
+      setItems(updatedItems);
+      setLoading(false);
+      setWardrobeCache(uid, updatedItems);
+    });
+
     return () => {
       console.log("🔄 Unsubscribing from wardrobe items");
       unsubscribe();
     };
   }, [uid]);
 
-  return items;
+  // No UID yet = still loading
+  if (!uid) {
+    return { items: [], loading: true };
+  }
+
+  return { items, loading };
 }

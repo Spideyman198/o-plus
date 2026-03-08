@@ -27,6 +27,7 @@ export interface WardrobeSummaryItem {
   pattern: string;
   formality: number;
   warmth: number;
+  imageUrl?: string;
 }
 
 export interface GetOutfitAdviceInput {
@@ -76,4 +77,22 @@ export interface RecommendedSearch {
 export interface GetBudgetShoppingPlanOutput {
   planBullets: string[];
   recommendedSearches: RecommendedSearch[];
+}
+
+// --- chatWithDrippy ---
+export interface ChatWithDrippyInput {
+  message: string;
+  wardrobeSummary?: WardrobeSummaryItem[];
+}
+
+export interface SuggestedOutfit {
+  topId?: string;
+  bottomId?: string;
+  shoesId?: string;
+  outerwearId?: string;
+}
+
+export interface ChatWithDrippyOutput {
+  reply: string;
+  suggestedOutfit?: SuggestedOutfit;
 }

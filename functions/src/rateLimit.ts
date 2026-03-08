@@ -1,7 +1,7 @@
 /**
  * Per-user, per-day AI usage rate limit.
  * Uses Firestore: users/{uid}/aiUsage/{YYYY-MM-DD} with field `count`.
- * Limit: 20 calls per day (both getOutfitAdvice and getBudgetShoppingPlan combined).
+ * Limit: 20 calls per day (all AI endpoints: getOutfitAdvice, getBudgetShoppingPlan, chatWithDrippy).
  */
 
 import * as admin from "firebase-admin";

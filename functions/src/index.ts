@@ -2,7 +2,8 @@
  * Firebase Cloud Functions for O+ AI.
  * - getOutfitAdvice: outfit feedback and suggested swaps from wardrobe.
  * - getBudgetShoppingPlan: budget plan and search queries (no scraping).
- * Rate limit: 20 calls/day per user (both endpoints combined).
+ * - chatWithDrippy: conversational stylist chat.
+ * Rate limit: 20 calls/day per user (all AI endpoints combined).
  * OPENAI_API_KEY is stored in Firebase Secret Manager; never in repo.
  */
 
@@ -17,6 +18,9 @@ import type {
   GetOutfitAdviceOutput,
   GetBudgetShoppingPlanInput,
   GetBudgetShoppingPlanOutput,
+  ChatWithDrippyInput,
+  ChatWithDrippyOutput,
+  SuggestedOutfit,
   SuggestedSwap,
   RecommendedSearch,
 } from "./schemas";
@@ -266,6 +270,115 @@ Return a JSON object with:
       }
       logCaughtError(fn, err);
       throw new HttpsError("internal", "AI plan request failed. Please try again.");
+    }
+  }
+);
+
+/**
+ * chatWithDrippy
+ * Conversational stylist. Casual chat = reply only. When user asks for a fit/occasion/vibe = build a NEW outfit from wardrobe.
+ * Input: message (required), wardrobeSummary (optional)
+ * Output: { reply: string, suggestedOutfit?: { topId?, bottomId?, shoesId?, outerwearId? } }
+ */
+export const chatWithDrippy = onCall(
+  { secrets: [openAiSecret] },
+  async (request: CallableRequest<ChatWithDrippyInput>): Promise<ChatWithDrippyOutput> => {
+    const fn = "chatWithDrippy";
+    console.log(`${LOG_PREFIX} ${fn}: request.auth?.uid=`, request.auth?.uid ?? "null");
+
+    if (!request.auth?.uid) {
+      throw new HttpsError("unauthenticated", "You must be signed in to chat with Drippy.");
+    }
+    const uid = request.auth.uid;
+    console.log(`${LOG_PREFIX} ${fn}: validation checkpoint auth OK`);
+
+    const body = request.data as unknown;
+    if (!body || typeof body !== "object") {
+      console.log(`${LOG_PREFIX} ${fn}: validation failed - missing/invalid body`);
+      throw new HttpsError("invalid-argument", "Missing or invalid request data.");
+    }
+    const input = body as ChatWithDrippyInput;
+    if (!input.message || typeof input.message !== "string" || !input.message.trim()) {
+      console.log(`${LOG_PREFIX} ${fn}: validation failed - message required`);
+      throw new HttpsError("invalid-argument", "message is required.");
+    }
+    console.log(`${LOG_PREFIX} ${fn}: validation checkpoint input OK`);
+
+    await checkAndIncrementAiUsage(uid);
+    console.log(`${LOG_PREFIX} ${fn}: rate limit OK`);
+
+    const apiKey = openAiSecret.value();
+    const hasApiKey = !!(apiKey && apiKey.length >= 10);
+    console.log(`${LOG_PREFIX} ${fn}: OPENAI_API_KEY exists=`, hasApiKey);
+
+    const openai = getOpenAIClient(apiKey);
+
+    const hasWardrobe = input.wardrobeSummary && input.wardrobeSummary.length > 0;
+    const wardrobeContext = hasWardrobe
+      ? `\n\nUser's wardrobe (ONLY use these IDs when building outfits; every ID must exist here):\n${input.wardrobeSummary!
+          .map((i) => `id=${i.id} type=${i.type} color=${i.colorPrimary} pattern=${i.pattern} formality=${i.formality} warmth=${i.warmth}`)
+          .join("\n")}`
+      : "\n\nUser has not shared their wardrobe. Give general style advice only. Do NOT include suggestedOutfit.";
+
+    const systemPrompt = `You are Drippy, the O+ fashion AI. A stylish friend with great fashion sense. Casual, confident, natural. No formal language, no robotic phrasing. Keep it real.
+
+BEHAVIOR:
+1) Casual chat (hi, what's up, hey, random small talk): Respond conversationally. Keep it short (1-3 sentences). Do NOT include suggestedOutfit.
+2) User asks for a fit, outfit, occasion, vibe, event, or where they're going (date, dinner, beach, uni, party, etc.): Build a COMPLETELY NEW outfit from their wardrobe. Return suggestedOutfit with topId, bottomId, shoesId, and optionally outerwearId. ALL IDs must come from the wardrobe list. Do NOT suggest swaps — build a fresh outfit.
+3) User explicitly asks to "improve this outfit" or "swap something": Only then may you suggest swaps in your reply text. Still prefer building a new suggestedOutfit when possible.
+4) Keep replies short and human. No bullet-point lists unless needed.
+
+Output ONLY valid JSON. No markdown. Format:
+- Always: { "reply": "your message" }
+- When building an outfit: add "suggestedOutfit": { "topId": "id", "bottomId": "id", "shoesId": "id", "outerwearId": "id" } (outerwearId optional)
+- IDs in suggestedOutfit MUST exist in the wardrobe list.`;
+
+    const userPrompt = `User message: "${input.message.trim()}"${wardrobeContext}
+
+Respond as Drippy. Return JSON.`;
+
+    try {
+      console.log(`${LOG_PREFIX} ${fn}: OpenAI request start`);
+      const completion = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+        response_format: { type: "json_object" },
+        max_tokens: 600,
+      });
+      console.log(`${LOG_PREFIX} ${fn}: OpenAI response received`);
+
+      const raw = completion.choices[0]?.message?.content;
+      if (!raw) {
+        console.log(`${LOG_PREFIX} ${fn}: parsed response failure - empty content`);
+        throw new Error("Empty OpenAI response");
+      }
+
+      let parsed: { reply?: string; suggestedOutfit?: SuggestedOutfit };
+      try {
+        parsed = parseJsonFromContent(raw) as { reply?: string; suggestedOutfit?: SuggestedOutfit };
+        console.log(`${LOG_PREFIX} ${fn}: parsed response success`);
+      } catch (parseErr) {
+        console.log(`${LOG_PREFIX} ${fn}: parsed response failure - JSON parse error`);
+        logCaughtError(fn, parseErr);
+        throw new HttpsError("internal", "Drippy chat response parse failed. Please try again.");
+      }
+
+      const reply = typeof parsed.reply === "string" ? parsed.reply.trim() : "Something went wrong — try again.";
+      const suggestedOutfit = parsed.suggestedOutfit && typeof parsed.suggestedOutfit === "object"
+        ? parsed.suggestedOutfit
+        : undefined;
+
+      return { reply, suggestedOutfit };
+    } catch (err) {
+      const e = err as { code?: unknown; message?: unknown } | null | undefined;
+      if (e && typeof e === "object" && e.code && typeof e.code === "string" && e.message) {
+        throw err;
+      }
+      logCaughtError(fn, err);
+      throw new HttpsError("internal", "Drippy chat failed. Please try again.");
     }
   }
 );

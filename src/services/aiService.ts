@@ -29,6 +29,26 @@ export interface WardrobeSummaryItem {
   pattern: string;
   formality: number;
   warmth: number;
+  imageUrl?: string;
+}
+
+/** Minimal payload for Drippy — only fields needed for styling. Omits imageUrl to reduce size. */
+export type MinimalWardrobeSummaryItem = Pick<
+  WardrobeSummaryItem,
+  "id" | "type" | "colorPrimary" | "pattern" | "formality" | "warmth"
+>;
+
+export function toMinimalWardrobeSummary(
+  items: WardrobeSummaryItem[]
+): MinimalWardrobeSummaryItem[] {
+  return items.map(({ id, type, colorPrimary, pattern, formality, warmth }) => ({
+    id,
+    type,
+    colorPrimary,
+    pattern,
+    formality,
+    warmth,
+  }));
 }
 
 export interface GetOutfitAdviceInput {
@@ -75,6 +95,24 @@ export interface RecommendedSearch {
 export interface GetBudgetShoppingPlanOutput {
   planBullets: string[];
   recommendedSearches: RecommendedSearch[];
+}
+
+// --- chatWithDrippy ---
+export interface ChatWithDrippyInput {
+  message: string;
+  wardrobeSummary?: MinimalWardrobeSummaryItem[];
+}
+
+export interface SuggestedOutfit {
+  topId?: string;
+  bottomId?: string;
+  shoesId?: string;
+  outerwearId?: string;
+}
+
+export interface ChatWithDrippyOutput {
+  reply: string;
+  suggestedOutfit?: SuggestedOutfit;
 }
 
 // --- Logging helpers ---
@@ -124,6 +162,11 @@ const getBudgetShoppingPlanCallable = httpsCallable<
   GetBudgetShoppingPlanOutput
 >(functions, "getBudgetShoppingPlan");
 
+const chatWithDrippyCallable = httpsCallable<
+  ChatWithDrippyInput,
+  ChatWithDrippyOutput
+>(functions, "chatWithDrippy");
+
 /**
  * Get outfit advice from Drippy (deployed Cloud Function).
  * Auth is handled by Firebase; user must be signed in.
@@ -142,6 +185,28 @@ export async function getOutfitAdvice(
   } catch (error) {
     logError(fn, error);
     throw new Error(`Drippy outfit advice failed: ${toReadableError(error)}`);
+  }
+}
+
+/**
+ * Chat with Drippy (deployed Cloud Function).
+ * Conversational stylist. Returns reply + optional suggestedOutfit when user asks for a fit.
+ * Auth is handled by Firebase; user must be signed in.
+ */
+export async function chatWithDrippy(
+  input: ChatWithDrippyInput
+): Promise<ChatWithDrippyOutput> {
+  const fn = "chatWithDrippy";
+  logRequest(fn, input);
+
+  try {
+    const result = await chatWithDrippyCallable(input);
+    const data = result.data as ChatWithDrippyOutput;
+    logResponse(fn, data);
+    return data;
+  } catch (error) {
+    logError(fn, error);
+    throw new Error(`Drippy chat failed: ${toReadableError(error)}`);
   }
 }
 

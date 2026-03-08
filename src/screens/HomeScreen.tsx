@@ -2,6 +2,7 @@ import { useNavigation } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useCallback, useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Image,
   Pressable,
@@ -21,7 +22,7 @@ import {
   WeatherCondition,
 } from "../logic/outfitGenerator";
 import { WardrobeItem } from "../models/wardrobe";
-import type { GetOutfitAdviceOutfit, WardrobeSummaryItem } from "../services/aiService";
+import type { WardrobeSummaryItem } from "../services/aiService";
 import DrippyModal from "../components/DrippyModal";
 import { getUid } from "../services/authService";
 import { listRecentOutfits, SavedOutfit, saveOutfit } from "../services/outfitService";
@@ -53,25 +54,11 @@ function toWardrobeSummary(item: WardrobeItem): WardrobeSummaryItem {
   };
 }
 
-function buildOutfitFromWardrobe(items: WardrobeItem[]): GetOutfitAdviceOutfit | null {
-  const tops = items.filter((i) => i.type === "top" && i.isActive);
-  const bottoms = items.filter((i) => i.type === "bottom" && i.isActive);
-  const shoes = items.filter((i) => i.type === "shoes" && i.isActive);
-  const outerwears = items.filter((i) => i.type === "outerwear" && i.isActive);
-  if (tops.length === 0 || bottoms.length === 0 || shoes.length === 0) return null;
-  return {
-    topId: tops[0].id,
-    bottomId: bottoms[0].id,
-    shoesId: shoes[0].id,
-    outerwearId: outerwears.length > 0 ? outerwears[0].id : undefined,
-  };
-}
-
 export default function HomeScreen() {
   const navigation = useNavigation<NavigationProp>();
   const { width } = useWindowDimensions();
   const [uid, setUid] = useState<string | null>(null);
-  const items = useWardrobeItems();
+  const { items, loading: wardrobeLoading } = useWardrobeItems();
   const { occasion, setOccasion } = useWeatherContext();
   const [currentPage, setCurrentPage] = useState(0);
   
@@ -321,6 +308,16 @@ export default function HomeScreen() {
     );
   }
 
+  // Show loading while wardrobe data is being fetched
+  if (wardrobeLoading) {
+    return (
+      <View style={[styles.container, styles.loadingCenter]}>
+        <ActivityIndicator size="large" color="#007AFF" />
+        <Text style={styles.loadingWardrobeText}>Loading wardrobe...</Text>
+      </View>
+    );
+  }
+
   // Show CTA if not enough items
   if (!hasEnoughItems) {
     return (
@@ -352,9 +349,6 @@ export default function HomeScreen() {
           onClose={() => setDrippyModalVisible(false)}
           wardrobeSummary={items.filter((i) => i.isActive).map(toWardrobeSummary)}
           wardrobeItems={items.filter((i) => i.isActive)}
-          outfit={buildOutfitFromWardrobe(items)}
-          weather={{ tempC, condition }}
-          occasion={occasion}
         />
       </View>
     );
@@ -594,18 +588,6 @@ export default function HomeScreen() {
         onClose={() => setDrippyModalVisible(false)}
         wardrobeSummary={items.filter((i) => i.isActive).map(toWardrobeSummary)}
         wardrobeItems={items.filter((i) => i.isActive)}
-        outfit={
-          currentOutfit
-            ? {
-                topId: currentOutfit.top.id,
-                bottomId: currentOutfit.bottom.id,
-                shoesId: currentOutfit.shoes.id,
-                outerwearId: currentOutfit.outerwear?.id,
-              }
-            : buildOutfitFromWardrobe(items)
-        }
-        weather={{ tempC, condition }}
-        occasion={occasion}
       />
 
       {/* Fixed Bottom Navigation */}
@@ -655,6 +637,15 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#FFFFFF",
+  },
+  loadingCenter: {
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 12,
+  },
+  loadingWardrobeText: {
+    fontSize: 16,
+    color: "#666",
   },
   pager: {
     flex: 1,

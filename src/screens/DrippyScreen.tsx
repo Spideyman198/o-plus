@@ -72,7 +72,7 @@ export default function DrippyScreen() {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<DrippyRouteProp>();
   const { occasion } = useWeatherContext();
-  const items = useWardrobeItems();
+  const { items } = useWardrobeItems();
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
   const [response, setResponse] = useState<GetOutfitAdviceOutput | null>(null);

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -13,14 +13,49 @@ import {
   View,
 } from "react-native";
 import {
-  getOutfitAdvice,
-  type GetOutfitAdviceInput,
-  type GetOutfitAdviceOutput,
-  type GetOutfitAdviceOutfit,
-  type Occasion,
+  chatWithDrippy,
+  toMinimalWardrobeSummary,
+  type ChatWithDrippyOutput,
+  type SuggestedOutfit,
   type WardrobeSummaryItem,
 } from "../services/aiService";
 import type { WardrobeItem } from "../models/wardrobe";
+
+function TypingIndicator() {
+  const [dots, setDots] = useState(".");
+  useEffect(() => {
+    const id = setInterval(() => {
+      setDots((d) => (d.length >= 3 ? "." : d + "."));
+    }, 400);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <View style={typingStyles.container}>
+      <Text style={typingStyles.text}>Drippy's cooking{dots}</Text>
+      <ActivityIndicator size="small" color="#666" style={typingStyles.spinner} />
+    </View>
+  );
+}
+
+const typingStyles = StyleSheet.create({
+  container: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    padding: 16,
+    backgroundColor: "#F8F8F8",
+    borderRadius: 14,
+    marginBottom: 16,
+  },
+  text: {
+    fontSize: 15,
+    color: "#666",
+    fontStyle: "italic",
+  },
+  spinner: {
+    marginLeft: 4,
+  },
+});
 
 const QUICK_CHIPS = [
   "Date night",
@@ -30,43 +65,52 @@ const QUICK_CHIPS = [
   "Improve this outfit",
 ] as const;
 
-function SwapItemCard({
+function OutfitItemCard({
   item,
   id,
+  label,
 }: {
   item: WardrobeItem | undefined;
   id: string;
+  label: string;
 }) {
   return (
-    <View style={swapItemStyles.card}>
+    <View style={outfitCardStyles.card}>
       {item?.imageUrl ? (
-        <Image source={{ uri: item.imageUrl }} style={swapItemStyles.image} />
+        <Image source={{ uri: item.imageUrl }} style={outfitCardStyles.image} />
       ) : (
-        <View style={swapItemStyles.placeholder}>
-          <Text style={swapItemStyles.placeholderText}>
+        <View style={outfitCardStyles.placeholder}>
+          <Text style={outfitCardStyles.placeholderText}>
             {item ? `${item.colorPrimary} ${item.pattern}` : id}
           </Text>
         </View>
+      )}
+      <Text style={outfitCardStyles.label}>{label}</Text>
+      {item && (
+        <Text style={outfitCardStyles.details}>
+          {item.colorPrimary} • {item.pattern}
+        </Text>
       )}
     </View>
   );
 }
 
-const swapItemStyles = StyleSheet.create({
+const outfitCardStyles = StyleSheet.create({
   card: {
-    width: 56,
-    height: 56,
-    borderRadius: 8,
-    overflow: "hidden",
-    backgroundColor: "#E5E5E5",
+    width: 72,
+    alignItems: "center",
   },
   image: {
-    width: "100%",
-    height: "100%",
+    width: 72,
+    height: 72,
+    borderRadius: 10,
+    backgroundColor: "#E5E5E5",
   },
   placeholder: {
-    width: "100%",
-    height: "100%",
+    width: 72,
+    height: 72,
+    borderRadius: 10,
+    backgroundColor: "#E5E5E5",
     justifyContent: "center",
     alignItems: "center",
   },
@@ -75,17 +119,24 @@ const swapItemStyles = StyleSheet.create({
     color: "#666",
     textAlign: "center",
   },
+  label: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#1C1C1E",
+    marginTop: 6,
+  },
+  details: {
+    fontSize: 10,
+    color: "#666",
+    marginTop: 2,
+  },
 });
 
 export interface DrippyModalProps {
   visible: boolean;
   onClose: () => void;
   wardrobeSummary: WardrobeSummaryItem[];
-  /** Full wardrobe items for looking up images by ID in suggested swaps */
   wardrobeItems: WardrobeItem[];
-  outfit: GetOutfitAdviceOutfit | null;
-  weather: { tempC: number; condition: string };
-  occasion: Occasion;
 }
 
 export default function DrippyModal({
@@ -93,18 +144,16 @@ export default function DrippyModal({
   onClose,
   wardrobeSummary,
   wardrobeItems,
-  outfit,
-  weather,
-  occasion,
 }: DrippyModalProps) {
   const getItemById = (id: string): WardrobeItem | undefined =>
     wardrobeItems.find((i) => i.id === id);
+
   const [userText, setUserText] = useState("");
   const [loading, setLoading] = useState(false);
-  const [response, setResponse] = useState<GetOutfitAdviceOutput | null>(null);
+  const [response, setResponse] = useState<ChatWithDrippyOutput | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const canSend = outfit && wardrobeSummary.length > 0 && !loading;
+  const canSend = wardrobeSummary.length > 0 && !loading;
 
   const handleChipPress = (chip: string) => {
     setUserText(chip);
@@ -112,26 +161,18 @@ export default function DrippyModal({
   };
 
   const handleSend = async () => {
-    if (!outfit || wardrobeSummary.length === 0 || loading) return;
+    if (wardrobeSummary.length === 0 || loading) return;
 
     const trimmed = userText.trim();
     setLoading(true);
     setError(null);
     setResponse(null);
 
-    const input: GetOutfitAdviceInput = {
-      weather: {
-        tempC: weather.tempC,
-        condition: weather.condition as "clear" | "cloudy" | "rain" | "wind" | "snow",
-      },
-      occasion,
-      outfit,
-      wardrobeSummary,
-      ...(trimmed ? { userPrompt: trimmed } : {}),
-    };
-
     try {
-      const result = await getOutfitAdvice(input);
+      const result = await chatWithDrippy({
+        message: trimmed || "Help me with a fit",
+        wardrobeSummary: toMinimalWardrobeSummary(wardrobeSummary),
+      });
       setResponse(result);
     } catch (err) {
       const msg =
@@ -151,6 +192,33 @@ export default function DrippyModal({
     onClose();
   };
 
+  const renderSuggestedOutfit = (outfit: SuggestedOutfit) => {
+    const slots = [
+      { id: outfit.topId, label: "Top" },
+      { id: outfit.bottomId, label: "Bottom" },
+      { id: outfit.shoesId, label: "Shoes" },
+      ...(outfit.outerwearId ? [{ id: outfit.outerwearId, label: "Outerwear" }] : []),
+    ].filter((s) => s.id);
+
+    if (slots.length === 0) return null;
+
+    return (
+      <View style={styles.outfitSection}>
+        <Text style={styles.outfitSectionTitle}>Drippy's fit for you</Text>
+        <View style={styles.outfitCardsRow}>
+          {slots.map(({ id, label }) => (
+            <OutfitItemCard
+              key={id}
+              item={getItemById(id)}
+              id={id}
+              label={label}
+            />
+          ))}
+        </View>
+      </View>
+    );
+  };
+
   if (!visible) return null;
 
   return (
@@ -166,7 +234,6 @@ export default function DrippyModal({
             behavior={Platform.OS === "ios" ? "padding" : undefined}
             style={styles.keyboardView}
           >
-            {/* Header */}
             <View style={styles.header}>
               <Text style={styles.title}>Drippy</Text>
               <Text style={styles.subtitle}>Your stylist, not your professor.</Text>
@@ -181,7 +248,6 @@ export default function DrippyModal({
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
             >
-              {/* Quick chips */}
               <View style={styles.chipsRow}>
                 {QUICK_CHIPS.map((chip) => (
                   <Pressable
@@ -201,7 +267,6 @@ export default function DrippyModal({
                 ))}
               </View>
 
-              {/* Text input + Send */}
               <View style={styles.inputRow}>
                 <TextInput
                   style={styles.input}
@@ -229,59 +294,26 @@ export default function DrippyModal({
                 </Pressable>
               </View>
 
-              {/* Error */}
+              {loading && <TypingIndicator />}
+
               {error && (
                 <View style={styles.errorCard}>
                   <Text style={styles.errorText}>{error}</Text>
                 </View>
               )}
 
-              {/* Response */}
-              {response && (
+              {response && !loading && (
                 <View style={styles.responseCard}>
-                  {response.adviceBullets?.length > 0 && (
-                    <View style={styles.section}>
-                      <Text style={styles.sectionTitle}>Advice</Text>
-                      {response.adviceBullets.map((bullet, i) => (
-                        <View key={i} style={styles.bulletRow}>
-                          <Text style={styles.bullet}>•</Text>
-                          <Text style={styles.bulletText}>{bullet}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
-                  {response.suggestedSwaps?.length > 0 && (
-                    <View style={styles.section}>
-                      <Text style={styles.sectionTitle}>Suggested swaps</Text>
-                      {response.suggestedSwaps.map((swap, i) => {
-                        const replaceItem = getItemById(swap.replaceId);
-                        const withItem = getItemById(swap.withId);
-                        return (
-                          <View key={i} style={styles.swapCard}>
-                            <View style={styles.swapRow}>
-                              <View style={styles.swapItemBlock}>
-                                <Text style={styles.swapLabel}>Replace</Text>
-                                <SwapItemCard item={replaceItem} id={swap.replaceId} />
-                              </View>
-                              <Text style={styles.swapArrow}>→</Text>
-                              <View style={styles.swapItemBlock}>
-                                <Text style={styles.swapLabel}>With</Text>
-                                <SwapItemCard item={withItem} id={swap.withId} />
-                              </View>
-                            </View>
-                            <Text style={styles.swapReason}>{swap.reason}</Text>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  )}
+                  <Text style={styles.replyText}>{response.reply}</Text>
+                  {response.suggestedOutfit &&
+                    renderSuggestedOutfit(response.suggestedOutfit)}
                 </View>
               )}
 
-              {!outfit && (
+              {wardrobeSummary.length === 0 && (
                 <View style={styles.hintCard}>
                   <Text style={styles.hintText}>
-                    Add clothes and generate an outfit first to get Drippy's advice.
+                    Add clothes to your wardrobe to chat with Drippy.
                   </Text>
                 </View>
               )}
@@ -415,62 +447,28 @@ const styles = StyleSheet.create({
     padding: 16,
     marginBottom: 16,
   },
-  section: {
-    marginBottom: 16,
+  replyText: {
+    fontSize: 15,
+    color: "#333",
+    lineHeight: 22,
+    marginBottom: 12,
   },
-  sectionTitle: {
+  outfitSection: {
+    marginTop: 8,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#E5E5E5",
+  },
+  outfitSectionTitle: {
     fontSize: 16,
     fontWeight: "600",
     color: "#1C1C1E",
-    marginBottom: 10,
-  },
-  bulletRow: {
-    flexDirection: "row",
-    marginBottom: 6,
-  },
-  bullet: {
-    fontSize: 14,
-    color: "#666",
-    marginRight: 8,
-  },
-  bulletText: {
-    flex: 1,
-    fontSize: 14,
-    color: "#333",
-    lineHeight: 20,
-  },
-  swapCard: {
-    padding: 12,
-    borderRadius: 10,
-    backgroundColor: "#FFFFFF",
     marginBottom: 12,
   },
-  swapRow: {
+  outfitCardsRow: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  swapItemBlock: {
-    alignItems: "center",
-  },
-  swapLabel: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#666",
-    marginBottom: 6,
-    textTransform: "uppercase",
-  },
-  swapArrow: {
-    fontSize: 18,
-    color: "#1C1C1E",
-    fontWeight: "700",
-    marginTop: 16,
-  },
-  swapReason: {
-    fontSize: 13,
-    color: "#666",
-    marginTop: 10,
-    lineHeight: 18,
+    flexWrap: "wrap",
+    gap: 16,
   },
   hintCard: {
     padding: 14,

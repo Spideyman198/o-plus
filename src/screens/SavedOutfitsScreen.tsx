@@ -30,7 +30,7 @@ export default function SavedOutfitsScreen() {
   const [uid, setUid] = useState<string | null>(null);
   const [savedOutfits, setSavedOutfits] = useState<SavedOutfit[]>([]);
   const [loading, setLoading] = useState(true);
-  const wardrobeItems = useWardrobeItems();
+  const { items: wardrobeItems } = useWardrobeItems();
 
   // Get UID
   useFocusEffect(

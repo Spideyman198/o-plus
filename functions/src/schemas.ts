@@ -30,11 +30,13 @@ export interface WardrobeSummaryItem {
 }
 
 export interface GetOutfitAdviceInput {
-  uid: string;
+  uid?: string;
   weather: GetOutfitAdviceWeather;
   occasion: Occasion;
   outfit: GetOutfitAdviceOutfit;
   wardrobeSummary: WardrobeSummaryItem[];
+  /** Optional user context: where they're going, vibe, or specific request */
+  userPrompt?: string;
 }
 
 export interface SuggestedSwap {

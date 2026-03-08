@@ -41,7 +41,10 @@ export async function checkAndIncrementAiUsage(uid: string): Promise<void> {
       tx.set(ref, { count: current + 1, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
     });
   } catch (e) {
-    if (e instanceof HttpsError) throw e;
+    const err = e as { code?: unknown; message?: unknown } | null | undefined;
+    if (err && typeof err === "object" && err.code && typeof err.code === "string" && err.message) {
+      throw e;
+    }
     throw new HttpsError("internal", "Rate limit check failed. Please try again.");
   }
 }

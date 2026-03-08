@@ -125,3 +125,29 @@ Or from project root: `npm run deploy:functions` (after `npm run functions:insta
   `You have reached the daily limit of 20 AI requests. Try again tomorrow.`
 
 Ensure Firestore rules allow the **backend (Admin SDK)** to read/write `users/{uid}/aiUsage`. The mobile app does **not** need read/write access to this subcollection; only Cloud Functions use it.
+
+---
+
+## Troubleshooting: "Drippy isn't reachable" / "Check your connection"
+
+If the app says Drippy isn't reachable or to check your connection:
+
+1. **Deploy the functions**  
+   Run `firebase deploy --only functions` from the project root. The app only works once `getOutfitAdvice` (and optionally `getBudgetShoppingPlan`) are deployed.
+
+2. **Set the OpenAI secret**  
+   If you didn’t set `OPENAI_API_KEY`, the backend can return an error. Run:
+   ```bash
+   firebase functions:secrets:set OPENAI_API_KEY
+   ```
+   then redeploy: `firebase deploy --only functions`.
+
+3. **Region**  
+   The app calls Functions in **us-central1** by default (`src/services/firebase.ts`). If you deployed to another region (e.g. `europe-west1`), change:
+   ```ts
+   export const functions = getFunctions(app, "us-central1");
+   ```
+   to your region, e.g. `getFunctions(app, "europe-west1")`.
+
+4. **Logs**  
+   In Metro/terminal you’ll see `Drippy request failed:` with the real error (`code` and `message`). Use that to tell whether it’s network, auth, or backend.

@@ -4,6 +4,7 @@ import {
   getReactNativePersistence,
   initializeAuth,
 } from "firebase/auth";
+import { getFunctions } from "firebase/functions";
 
 // Firebase configuration
 export const firebaseConfig = {
@@ -22,6 +23,10 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0
 export const auth = initializeAuth(app, {
   persistence: getReactNativePersistence(ReactNativeAsyncStorage),
 });
+
+// Use same region as your deployed Cloud Functions (default: us-central1).
+// If you deployed to another region, change this (e.g. "europe-west1").
+export const functions = getFunctions(app, "us-central1");
 
 export { app };
 

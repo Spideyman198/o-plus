@@ -25,6 +25,24 @@ admin.initializeApp();
 
 const openAiSecret = defineSecret("OPENAI_API_KEY");
 
+const LOG_PREFIX = "[Drippy]";
+
+/**
+ * Safely log caught error details (code, message, status) without exposing secrets.
+ */
+function logCaughtError(fn: string, err: unknown): void {
+  const e = err as { code?: unknown; message?: unknown; status?: unknown; statusCode?: unknown } | null | undefined;
+  if (e && typeof e === "object") {
+    console.error(`${LOG_PREFIX} ${fn} caught error:`, {
+      code: e.code,
+      message: e.message,
+      status: e.status ?? e.statusCode,
+    });
+  } else {
+    console.error(`${LOG_PREFIX} ${fn} caught error:`, String(err));
+  }
+}
+
 /**
  * Get OpenAI client using secret. Call only inside a function that has access to the secret.
  */
@@ -53,22 +71,34 @@ function parseJsonFromContent(content: string): unknown {
 export const getOutfitAdvice = onCall(
   { secrets: [openAiSecret] },
   async (request: CallableRequest<GetOutfitAdviceInput>): Promise<GetOutfitAdviceOutput> => {
+    const fn = "getOutfitAdvice";
+    console.log(`${LOG_PREFIX} ${fn}: request.auth?.uid=`, request.auth?.uid ?? "null");
+
     if (!request.auth?.uid) {
       throw new HttpsError("unauthenticated", "You must be signed in to use AI advice.");
     }
     const uid = request.auth.uid;
+    console.log(`${LOG_PREFIX} ${fn}: validation checkpoint auth OK`);
+
     const body = request.data as unknown;
     if (!body || typeof body !== "object") {
+      console.log(`${LOG_PREFIX} ${fn}: validation failed - missing/invalid body`);
       throw new HttpsError("invalid-argument", "Missing or invalid request data.");
     }
     const input = body as GetOutfitAdviceInput;
     if (!input.weather?.condition || !input.occasion || !input.outfit?.topId || !input.wardrobeSummary) {
+      console.log(`${LOG_PREFIX} ${fn}: validation failed - missing required fields`);
       throw new HttpsError("invalid-argument", "Missing required fields: weather, occasion, outfit (topId, bottomId, shoesId), wardrobeSummary.");
     }
+    console.log(`${LOG_PREFIX} ${fn}: validation checkpoint input OK`);
 
     await checkAndIncrementAiUsage(uid);
+    console.log(`${LOG_PREFIX} ${fn}: rate limit OK`);
 
     const apiKey = openAiSecret.value();
+    const hasApiKey = !!(apiKey && apiKey.length >= 10);
+    console.log(`${LOG_PREFIX} ${fn}: OPENAI_API_KEY exists=`, hasApiKey);
+
     const openai = getOpenAIClient(apiKey);
 
     const wardrobeSummaryText = input.wardrobeSummary
@@ -84,6 +114,7 @@ Output only valid JSON. No markdown, no extra text.`;
 - Weather: ${input.weather.tempC}°C, ${input.weather.condition}
 - Occasion: ${input.occasion}
 - Current outfit IDs: top=${input.outfit.topId}, bottom=${input.outfit.bottomId}, shoes=${input.outfit.shoesId}${input.outfit.outerwearId ? `, outerwear=${input.outfit.outerwearId}` : ""}
+- User request / vibe / destination: ${input.userPrompt?.trim() || "No extra request provided"}
 - User's wardrobe (only these IDs exist):\n${wardrobeSummaryText}
 
 Return a JSON object with exactly:
@@ -91,6 +122,7 @@ Return a JSON object with exactly:
 2) "suggestedSwaps": array of 0-3 objects with "replaceId", "withId", "reason". ReplaceId and withId must be IDs from the wardrobe list. "reason" should be in Drippy's voice: brief, honest, no corporate speak.`;
 
     try {
+      console.log(`${LOG_PREFIX} ${fn}: OpenAI request start`);
       const completion = await openai.chat.completions.create({
         model: "gpt-4o-mini",
         messages: [
@@ -100,16 +132,33 @@ Return a JSON object with exactly:
         response_format: { type: "json_object" },
         max_tokens: 800,
       });
+      console.log(`${LOG_PREFIX} ${fn}: OpenAI response received`);
+
       const raw = completion.choices[0]?.message?.content;
       if (!raw) {
+        console.log(`${LOG_PREFIX} ${fn}: parsed response failure - empty content`);
         throw new Error("Empty OpenAI response");
       }
-      const parsed = parseJsonFromContent(raw) as { adviceBullets?: string[]; suggestedSwaps?: SuggestedSwap[] };
+
+      let parsed: { adviceBullets?: string[]; suggestedSwaps?: SuggestedSwap[] };
+      try {
+        parsed = parseJsonFromContent(raw) as { adviceBullets?: string[]; suggestedSwaps?: SuggestedSwap[] };
+        console.log(`${LOG_PREFIX} ${fn}: parsed response success`);
+      } catch (parseErr) {
+        console.log(`${LOG_PREFIX} ${fn}: parsed response failure - JSON parse error`);
+        logCaughtError(fn, parseErr);
+        throw new HttpsError("internal", "AI advice response parse failed. Please try again.");
+      }
+
       const adviceBullets = Array.isArray(parsed.adviceBullets) ? parsed.adviceBullets : [];
       const suggestedSwaps = Array.isArray(parsed.suggestedSwaps) ? parsed.suggestedSwaps : [];
       return { adviceBullets, suggestedSwaps };
     } catch (err) {
-      if (err instanceof HttpsError) throw err;
+      const e = err as { code?: unknown; message?: unknown } | null | undefined;
+      if (e && typeof e === "object" && e.code && typeof e.code === "string" && e.message) {
+        throw err;
+      }
+      logCaughtError(fn, err);
       throw new HttpsError("internal", "AI advice request failed. Please try again.");
     }
   }
@@ -124,12 +173,18 @@ Return a JSON object with exactly:
 export const getBudgetShoppingPlan = onCall(
   { secrets: [openAiSecret] },
   async (request: CallableRequest<GetBudgetShoppingPlanInput>): Promise<GetBudgetShoppingPlanOutput> => {
+    const fn = "getBudgetShoppingPlan";
+    console.log(`${LOG_PREFIX} ${fn}: request.auth?.uid=`, request.auth?.uid ?? "null");
+
     if (!request.auth?.uid) {
       throw new HttpsError("unauthenticated", "You must be signed in to use AI planning.");
     }
     const uid = request.auth.uid;
+    console.log(`${LOG_PREFIX} ${fn}: validation checkpoint auth OK`);
+
     const body = request.data as unknown;
     if (!body || typeof body !== "object") {
+      console.log(`${LOG_PREFIX} ${fn}: validation failed - missing/invalid body`);
       throw new HttpsError("invalid-argument", "Missing or invalid request data.");
     }
     const input = body as GetBudgetShoppingPlanInput;
@@ -140,15 +195,21 @@ export const getBudgetShoppingPlan = onCall(
       !input.style ||
       !input.wardrobeGaps
     ) {
+      console.log(`${LOG_PREFIX} ${fn}: validation failed - missing required fields`);
       throw new HttpsError(
         "invalid-argument",
         "Missing required fields: budgetMonthly (number), currency, country, style, wardrobeGaps."
       );
     }
+    console.log(`${LOG_PREFIX} ${fn}: validation checkpoint input OK`);
 
     await checkAndIncrementAiUsage(uid);
+    console.log(`${LOG_PREFIX} ${fn}: rate limit OK`);
 
     const apiKey = openAiSecret.value();
+    const hasApiKey = !!(apiKey && apiKey.length >= 10);
+    console.log(`${LOG_PREFIX} ${fn}: OPENAI_API_KEY exists=`, hasApiKey);
+
     const openai = getOpenAIClient(apiKey);
 
     const gaps = input.wardrobeGaps;
@@ -164,6 +225,7 @@ Return a JSON object with:
 2) "recommendedSearches": array of 4-10 objects with "label" (short name, e.g. "White sneakers") and "query" (search query for a store or web, e.g. "white casual sneakers under 50 USD"). Use the user's currency and country where relevant. No URLs, only search queries.`;
 
     try {
+      console.log(`${LOG_PREFIX} ${fn}: OpenAI request start`);
       const completion = await openai.chat.completions.create({
         model: "gpt-4o-mini",
         messages: [
@@ -173,19 +235,36 @@ Return a JSON object with:
         response_format: { type: "json_object" },
         max_tokens: 1000,
       });
+      console.log(`${LOG_PREFIX} ${fn}: OpenAI response received`);
+
       const raw = completion.choices[0]?.message?.content;
       if (!raw) {
+        console.log(`${LOG_PREFIX} ${fn}: parsed response failure - empty content`);
         throw new Error("Empty OpenAI response");
       }
-      const parsed = parseJsonFromContent(raw) as {
-        planBullets?: string[];
-        recommendedSearches?: RecommendedSearch[];
-      };
+
+      let parsed: { planBullets?: string[]; recommendedSearches?: RecommendedSearch[] };
+      try {
+        parsed = parseJsonFromContent(raw) as {
+          planBullets?: string[];
+          recommendedSearches?: RecommendedSearch[];
+        };
+        console.log(`${LOG_PREFIX} ${fn}: parsed response success`);
+      } catch (parseErr) {
+        console.log(`${LOG_PREFIX} ${fn}: parsed response failure - JSON parse error`);
+        logCaughtError(fn, parseErr);
+        throw new HttpsError("internal", "AI plan response parse failed. Please try again.");
+      }
+
       const planBullets = Array.isArray(parsed.planBullets) ? parsed.planBullets : [];
       const recommendedSearches = Array.isArray(parsed.recommendedSearches) ? parsed.recommendedSearches : [];
       return { planBullets, recommendedSearches };
     } catch (err) {
-      if (err instanceof HttpsError) throw err;
+      const e = err as { code?: unknown; message?: unknown } | null | undefined;
+      if (e && typeof e === "object" && e.code && typeof e.code === "string" && e.message) {
+        throw err;
+      }
+      logCaughtError(fn, err);
       throw new HttpsError("internal", "AI plan request failed. Please try again.");
     }
   }

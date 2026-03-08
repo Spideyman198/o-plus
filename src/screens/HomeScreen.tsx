@@ -21,6 +21,8 @@ import {
   WeatherCondition,
 } from "../logic/outfitGenerator";
 import { WardrobeItem } from "../models/wardrobe";
+import type { GetOutfitAdviceOutfit, WardrobeSummaryItem } from "../services/aiService";
+import DrippyModal from "../components/DrippyModal";
 import { getUid } from "../services/authService";
 import { listRecentOutfits, SavedOutfit, saveOutfit } from "../services/outfitService";
 import { getLiveWeather } from "../services/weatherService";
@@ -28,12 +30,42 @@ import ExtrasScreen from "./ExtrasScreen";
 
 type RootStackParamList = {
   Home: undefined;
+  Drippy: {
+    weather: { tempC: number; condition: string };
+    occasion: Occasion;
+    outfit: { topId: string; bottomId: string; shoesId: string; outerwearId?: string } | null;
+  };
   AddClothes: undefined;
   Wardrobe: undefined;
   SavedOutfits: undefined;
 };
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
+
+function toWardrobeSummary(item: WardrobeItem): WardrobeSummaryItem {
+  return {
+    id: item.id,
+    type: item.type,
+    colorPrimary: item.colorPrimary,
+    pattern: item.pattern,
+    formality: item.formality,
+    warmth: item.warmth,
+  };
+}
+
+function buildOutfitFromWardrobe(items: WardrobeItem[]): GetOutfitAdviceOutfit | null {
+  const tops = items.filter((i) => i.type === "top" && i.isActive);
+  const bottoms = items.filter((i) => i.type === "bottom" && i.isActive);
+  const shoes = items.filter((i) => i.type === "shoes" && i.isActive);
+  const outerwears = items.filter((i) => i.type === "outerwear" && i.isActive);
+  if (tops.length === 0 || bottoms.length === 0 || shoes.length === 0) return null;
+  return {
+    topId: tops[0].id,
+    bottomId: bottoms[0].id,
+    shoesId: shoes[0].id,
+    outerwearId: outerwears.length > 0 ? outerwears[0].id : undefined,
+  };
+}
 
 export default function HomeScreen() {
   const navigation = useNavigation<NavigationProp>();
@@ -56,6 +88,7 @@ export default function HomeScreen() {
   const [recentOutfits, setRecentOutfits] = useState<SavedOutfit[]>([]);
   const [generatedCombos, setGeneratedCombos] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
+  const [drippyModalVisible, setDrippyModalVisible] = useState(false);
 
   // Get UID on mount
   useEffect(() => {
@@ -291,22 +324,39 @@ export default function HomeScreen() {
   // Show CTA if not enough items
   if (!hasEnoughItems) {
     return (
-      <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer}>
-        <Text style={styles.title}>O+ Home</Text>
-        <Text style={styles.subtitle}>Add more clothes to generate outfits</Text>
-        <Text style={styles.requirementText}>
-          You need at least 2 tops, 1 bottom, and 1 pair of shoes
-        </Text>
-        <Text style={styles.countText}>
-          Current: {countsByType.tops} tops, {countsByType.bottoms} bottoms, {countsByType.shoes} shoes
-        </Text>
+      <View style={styles.container}>
+        <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer}>
+          <Text style={styles.title}>O+ Home</Text>
+          <Text style={styles.subtitle}>Add more clothes to generate outfits</Text>
+          <Text style={styles.requirementText}>
+            You need at least 2 tops, 1 bottom, and 1 pair of shoes
+          </Text>
+          <Text style={styles.countText}>
+            Current: {countsByType.tops} tops, {countsByType.bottoms} bottoms, {countsByType.shoes} shoes
+          </Text>
+          <Pressable
+            style={styles.button}
+            onPress={() => navigation.navigate("AddClothes")}
+          >
+            <Text style={styles.buttonText}>Add Clothes</Text>
+          </Pressable>
         <Pressable
-          style={styles.button}
-          onPress={() => navigation.navigate("AddClothes")}
+          style={styles.drippyButtonSecondary}
+          onPress={() => setDrippyModalVisible(true)}
         >
-          <Text style={styles.buttonText}>Add Clothes</Text>
+          <Text style={styles.drippyButtonText}>Drippy, help my fit</Text>
         </Pressable>
-      </ScrollView>
+        </ScrollView>
+        <DrippyModal
+          visible={drippyModalVisible}
+          onClose={() => setDrippyModalVisible(false)}
+          wardrobeSummary={items.filter((i) => i.isActive).map(toWardrobeSummary)}
+          wardrobeItems={items.filter((i) => i.isActive)}
+          outfit={buildOutfitFromWardrobe(items)}
+          weather={{ tempC, condition }}
+          occasion={occasion}
+        />
+      </View>
     );
   }
 
@@ -497,6 +547,14 @@ export default function HomeScreen() {
             <Text style={styles.errorText}>{outfitReason || "Cannot generate outfit"}</Text>
           </View>
         )}
+
+        {/* Drippy entry */}
+        <Pressable
+          style={styles.drippyButton}
+          onPress={() => setDrippyModalVisible(true)}
+        >
+          <Text style={styles.drippyButtonText}>Drippy, help my fit</Text>
+        </Pressable>
     </ScrollView>
   );
 
@@ -529,6 +587,26 @@ export default function HomeScreen() {
         <View style={[styles.dot, currentPage === 0 && styles.dotActive]} />
         <View style={[styles.dot, currentPage === 1 && styles.dotActive]} />
       </View>
+
+      {/* Drippy Modal */}
+      <DrippyModal
+        visible={drippyModalVisible}
+        onClose={() => setDrippyModalVisible(false)}
+        wardrobeSummary={items.filter((i) => i.isActive).map(toWardrobeSummary)}
+        wardrobeItems={items.filter((i) => i.isActive)}
+        outfit={
+          currentOutfit
+            ? {
+                topId: currentOutfit.top.id,
+                bottomId: currentOutfit.bottom.id,
+                shoesId: currentOutfit.shoes.id,
+                outerwearId: currentOutfit.outerwear?.id,
+              }
+            : buildOutfitFromWardrobe(items)
+        }
+        weather={{ tempC, condition }}
+        occasion={occasion}
+      />
 
       {/* Fixed Bottom Navigation */}
       <View style={styles.bottomNav}>
@@ -880,6 +958,29 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: "#333",
     fontWeight: "500",
+  },
+  drippyButton: {
+    marginTop: 8,
+    marginBottom: 24,
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    borderRadius: 14,
+    backgroundColor: "#1C1C1E",
+    alignItems: "center",
+    alignSelf: "center",
+  },
+  drippyButtonText: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  drippyButtonSecondary: {
+    marginTop: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    backgroundColor: "#1C1C1E",
+    alignItems: "center",
   },
   // Error Section
   errorSection: {
